@@ -4032,11 +4032,12 @@ function speakComputer(text){
   speakNext();
   return true;
 }
-async function loadComputerHistory(){
+async function loadComputerHistory(memorySpace='real',strict=false){
   try{
-    const j=await getJson('/casa/api/computer_historico.php?limite=25');
+    const j=await getJson('/casa/api/computer_historico.php?limite=25&memoria_escopo='+encodeURIComponent(memorySpace));
     return Array.isArray(j.dados)?j.dados:[];
   }catch(e){
+    if(strict)throw e;
     return [];
   }
 }
@@ -4058,6 +4059,11 @@ async function renderJarvis(){
       '<div id="ja-chat-log" class="ja-chat-log">' +
         '<div class="ja-chat-line ai">Carregando histórico...</div>' +
       '</div>' +
+      '<div class="ja-memory-controls">' +
+        '<label><input id="ja-memory-enabled" type="checkbox" checked> Usar lembranças</label>' +
+        '<label>Contexto <select id="ja-memory-space"><option value="real">Pessoal</option><option value="simulacao">Simulação</option></select></label>' +
+        '<span id="ja-memory-status" role="status" aria-live="polite"></span>' +
+      '</div>' +
       '<div class="ja-command">' +
         '<button id="ja-command-voice" type="button" class="ja-voice-inline-btn" title="Ouvir continuamente" aria-label="Ouvir continuamente" aria-pressed="false">🎤</button>' +
         '<input id="ja-command-input" placeholder="Digite um comando ou fale com o COMPUTER" autocomplete="off">' +
@@ -4072,6 +4078,7 @@ async function renderJarvis(){
 
   const history=await loadComputerHistory();
   let conversationHistory=[];
+  let memorySpace='real';
   if(log){
     log.innerHTML='';
     if(!history.length){
@@ -4089,6 +4096,37 @@ async function renderJarvis(){
     }
   }
   conversationHistory=trimComputerHistory(conversationHistory);
+  const memoryEnabled=document.getElementById('ja-memory-enabled');
+  const memorySelect=document.getElementById('ja-memory-space');
+  const memoryStatus=document.getElementById('ja-memory-status');
+  if(memorySelect) memorySelect.onchange=async()=>{
+    if(computerRequestInFlight){memorySelect.value=memorySpace;return;}
+    const requestedSpace=memorySelect.value;
+    memorySelect.disabled=true;
+    computerRequestInFlight=true;
+    vozFila=[];
+    try{
+      const rows=await loadComputerHistory(requestedSpace,true);
+      memorySpace=requestedSpace;
+      conversationHistory=[];
+      if(log)log.innerHTML='';
+      for(const h of rows){
+        const u=String(h.user_msg||''), a=String(h.bot_msg||'');
+        if(u){appendChat('Você',u,'user',false,h.data_hora);conversationHistory.push({role:'user',content:u});}
+        if(a){appendChat('COMPUTER',a,'ai',false,h.data_hora);conversationHistory.push({role:'assistant',content:a});}
+      }
+      conversationHistory=trimComputerHistory(conversationHistory);
+      if(!rows.length)appendChat('COMPUTER',memorySpace==='simulacao'?'Contexto de simulação. As lembranças ficam separadas das conversas pessoais.':'Pronto.','ai');
+      if(memoryStatus)memoryStatus.textContent='';
+    }catch(e){
+      memorySelect.value=memorySpace;
+      appendChat('Sistema','Não foi possível trocar o contexto: '+e.message,'error');
+    }finally{
+      computerRequestInFlight=false;
+      memorySelect.disabled=false;
+      setTimeout(vozProcessarFila,0);
+    }
+  };
 
   // textoVoz: trecho vindo do reconhecimento contínuo; sem ele, envia o que foi digitado.
   const send=async(textoVoz)=>{
@@ -4100,6 +4138,8 @@ async function renderJarvis(){
     if(computerRequestInFlight)return;
     if(lastComputerSubmission.text===cmd && (now-lastComputerSubmission.at)<1500)return;
     computerRequestInFlight=true;
+    if(memorySelect)memorySelect.disabled=true;
+    if(memoryEnabled)memoryEnabled.disabled=true;
     lastComputerSubmission={text:cmd,at:now};
 
     if(!daVoz || document.activeElement!==input) input.value='';
@@ -4108,7 +4148,15 @@ async function renderJarvis(){
     const sendBtn=document.getElementById('ja-command-send');
     if(sendBtn)sendBtn.disabled=true;
     try{
-      const r=await postJson('/casa/api/jarvis.php',{comando:cmd,ia_mode:'auto',historico_mensagens:conversationHistory});
+      const r=await postJson('/casa/api/jarvis.php',{comando:cmd,ia_mode:'auto',historico_mensagens:conversationHistory,
+        memoria_ativa:memoryEnabled?.checked!==false,memoria_escopo:memorySpace});
+      if(memoryStatus){
+        const ms=r.memoria?.status;
+        memoryStatus.textContent=ms==='indisponivel'?'Lembranças indisponíveis nesta resposta.':
+          ms==='falha_registro'?'Não foi possível guardar esta lembrança.':
+          ms==='sem_identidade'?'Entre novamente para ativar as lembranças.':
+          ms==='desativada'?'Lembranças desativadas.':ms==='ativa'?'Lembranças ativas.':'';
+      }
       const resposta=r.resposta||r.mensagem||'Sem resposta.';
       const botTime = r.data_hora || new Date();
       appendChat('COMPUTER',resposta,'ai',true,botTime);
@@ -4121,6 +4169,8 @@ async function renderJarvis(){
       appendChat('Sistema',e.message,'error');
     }finally{
       computerRequestInFlight=false;
+      if(memorySelect)memorySelect.disabled=false;
+      if(memoryEnabled)memoryEnabled.disabled=false;
       if(sendBtn)sendBtn.disabled=false;
       setTimeout(vozProcessarFila,0); // próximo trecho falado, se houver
     }
@@ -4140,7 +4190,11 @@ async function renderJarvis(){
     voice:()=>alternarVoz(input,send),
     listen:()=>ligarVoz(input,send),
     clear:async()=>{
-      if(!confirm('Deseja apagar todo o histórico de conversas do COMPUTER? Esta ação não pode ser desfeita.')) return;
+      if(computerRequestInFlight)return;
+      if(!confirm('Deseja apagar todo o histórico e as lembranças do COMPUTER, incluindo simulações? Esta ação não pode ser desfeita.')) return;
+      computerRequestInFlight=true;
+      if(memorySelect)memorySelect.disabled=true;
+      if(memoryEnabled)memoryEnabled.disabled=true;
       const clearBtn=document.getElementById('ja-left-clear');
       if(clearBtn){clearBtn.disabled=true;clearBtn.textContent='LIMPANDO...';}
       try{
@@ -4149,10 +4203,15 @@ async function renderJarvis(){
           log.innerHTML='';
           appendChat('COMPUTER',r.mensagem||'Histórico limpo.','ai');
           conversationHistory=[];
+          vozFila=[];
+          if(memoryStatus)memoryStatus.textContent='';
         }
       }catch(e){
         appendChat('Sistema',e.message||'Falha ao limpar histórico.','error');
       }finally{
+        computerRequestInFlight=false;
+        if(memorySelect)memorySelect.disabled=false;
+        if(memoryEnabled)memoryEnabled.disabled=false;
         if(clearBtn){clearBtn.disabled=false;clearBtn.textContent='LIMPAR HISTÓRICO';}
       }
     }

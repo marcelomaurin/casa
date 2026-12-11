@@ -75,7 +75,11 @@ if ($isAttendance) {
         $raw = file_get_contents('php://input', false, null, 0, 65537);
         $payload = api_v1_attendance_payload((string)$raw, $subpath, api_v1_correlation_id());
         $correlationId = api_v1_correlation_id($payload['correlation_id']);
-        $result = api_v1_attendance_execute($payload, casa_url_interna('api/jarvis.php'), get_system_api_token());
+        $systemToken = get_system_api_token();
+        if ($systemToken !== '') {
+            $payload = casa_memory_sign($payload, casa_memory_client_owner($client, $payload['session_id']), $systemToken);
+        }
+        $result = api_v1_attendance_execute($payload, casa_url_interna('api/jarvis.php'), $systemToken);
         api_v1_log($pdo, 'AI_ATTENDANCE_OK', 'INFO', $client['nome'] ?? null,
             ['session_id'=>$payload['session_id'], 'origem'=>$payload['origem'], 'provedor'=>$result['provedor_ia']], $correlationId);
         api_v1_json_response(200, $result);

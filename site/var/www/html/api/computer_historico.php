@@ -12,6 +12,7 @@ if (empty($_SESSION['auth_user'])) {
 }
 
 require_once(__DIR__ . '/db.php');
+require_once(__DIR__ . '/memoria_conversa.php');
 
 // Cada operador do painel vê e limpa apenas a própria conversa (coluna usuario, migração 1.33).
 $usuario=substr((string)$_SESSION['auth_user'],0,120);
@@ -31,6 +32,13 @@ try{
     }
 
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+        $csrf = (string)($_SERVER['HTTP_X_CASA_SESSION_TOKEN'] ?? '');
+        $expectedCsrf = (string)($_SESSION['jarvis_session_token'] ?? '');
+        if ($csrf === '' || $expectedCsrf === '' || !hash_equals($expectedCsrf, $csrf)) {
+            http_response_code(403);
+            echo json_encode(['status'=>'erro','mensagem'=>'Token da sessão inválido.']);
+            exit;
+        }
         $in=json_decode(file_get_contents('php://input'),true);
         if(!is_array($in)) $in=[];
         $acao=strtolower(trim((string)($in['acao']??'')));
@@ -45,6 +53,8 @@ try{
         $cnt->execute([':u'=>$usuario]);
         $qtd=(int)$cnt->fetchColumn();
         $pdo->beginTransaction();
+        $memoriasRemovidas = !empty($_SESSION['auth_user_id'])
+            ? casa_memory_forget_user($pdo, 'id:'.(int)$_SESSION['auth_user_id']) : 0;
         $del=$pdo->prepare("DELETE FROM llm_conversas WHERE usuario=:u");
         $del->execute([':u'=>$usuario]);
 
@@ -59,21 +69,28 @@ try{
         $pdo->commit();
         echo json_encode([
             'status'=>'sucesso',
-            'mensagem'=>'Histórico limpo.',
-            'removidos'=>$qtd
+            'mensagem'=>'Histórico e lembranças apagados.',
+            'removidos'=>$qtd,
+            'memorias_removidas'=>$memoriasRemovidas
         ],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES);
         exit;
     }
 
     $limite=(int)($_GET['limite']??25);
     $limite=max(1,min(100,$limite));
+    try { $space = casa_memory_space($_GET['memoria_escopo'] ?? 'real'); }
+    catch (InvalidArgumentException $e) {
+        http_response_code(400);
+        echo json_encode(['status'=>'erro','mensagem'=>$e->getMessage()]);
+        exit;
+    }
     $sql="SELECT id,user_msg,bot_msg,contexto,data_hora
           FROM llm_conversas
-          WHERE usuario=:u
+          WHERE usuario=:u AND memoria_escopo=:ms
           ORDER BY id DESC
           LIMIT ".$limite;
     $st=$pdo->prepare($sql);
-    $st->execute([':u'=>$usuario]);
+    $st->execute([':u'=>$usuario, ':ms'=>$space]);
     $rows=$st->fetchAll(PDO::FETCH_ASSOC);
     $rows=array_reverse($rows);
 

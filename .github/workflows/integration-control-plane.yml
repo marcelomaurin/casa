@@ -75,7 +75,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
-          extensions: pdo_mysql,curl,json
+          extensions: pdo_mysql,pdo_sqlite,mbstring,curl,json
 
       - name: Validate PHP syntax
         shell: bash
@@ -88,6 +88,13 @@ jobs:
         run: |
           php .github/tests/test_speech_text.php
           node .github/tests/test_speech_text.js
+
+      - name: Test associative conversation memory
+        env:
+          CASA_MEMORY_TEST_MYSQL: '1'
+        run: |
+          php .github/tests/test_memoria_associativa.php
+          node .github/tests/test_memoria_ui.js
 
       - name: Validate daemon inventory and COMPUTER diagnostics
         run: |

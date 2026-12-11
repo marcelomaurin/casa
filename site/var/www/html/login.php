@@ -101,6 +101,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($autenticado) {
                 session_regenerate_id(true);
                 $_SESSION['auth_user'] = $user['login'];
+                $_SESSION['auth_user_id'] = (int)$user['id'];
                 $_SESSION['auth_name'] = $user['nome'];
                 $_SESSION['auth_perfil'] = $user['perfil'] ?? 'admin';
                 $_SESSION['auth_time'] = time();

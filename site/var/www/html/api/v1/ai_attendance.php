@@ -2,6 +2,7 @@
 // Atendimento textual do site, compartilhado por /comando, /ia/atender e SIP.
 require_once __DIR__ . '/command_conversation.php';
 require_once __DIR__ . '/../fala_texto.php';
+require_once __DIR__ . '/../memoria_associativa.php';
 
 class ApiV1AttendanceException extends RuntimeException {}
 
@@ -48,6 +49,13 @@ function api_v1_attendance_payload(string $raw, string $route, string $correlati
         if (is_string($input[$key] ?? null) && strlen($input[$key]) <= 32) $payload[$key] = $input[$key];
     }
     if (is_array($input['task_context'] ?? null)) $payload['task_context'] = $input['task_context'];
+    if (array_key_exists('memoria_ativa', $input) && !is_bool($input['memoria_ativa'])) {
+        throw new ApiV1AttendanceException('memoria_ativa deve ser booleana.', 400);
+    }
+    if (array_key_exists('memoria_ativa', $input)) $payload['memoria_ativa'] = $input['memoria_ativa'];
+    try { $space = casa_memory_space($input['memoria_escopo'] ?? 'real'); }
+    catch (InvalidArgumentException $e) { throw new ApiV1AttendanceException($e->getMessage(), 400); }
+    if (array_key_exists('memoria_escopo', $input)) $payload['memoria_escopo'] = $space;
     $payload['skip_planner'] = ($input['skip_planner'] ?? false) === true;
     return $payload;
 }
@@ -121,5 +129,6 @@ function api_v1_attendance_execute(array $payload, string $url, string $token, ?
         'correlation_id' => $data['task_context']['correlation_id'] ?? $payload['correlation_id'],
         'tarefas_execucao' => $data['tarefas_execucao'] ?? [],
         'status_jarvis' => $data['status'] ?? 'sucesso',
+        'memoria' => is_array($data['memoria'] ?? null) ? $data['memoria'] : null,
     ];
 }
