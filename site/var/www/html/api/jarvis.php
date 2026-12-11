@@ -39,6 +39,7 @@ require_once(__DIR__ . '/rag.php');
 require_once(__DIR__ . '/contexto_casa.php');
 require_once(__DIR__ . '/fala_texto.php');
 require_once(__DIR__ . '/diagnostico_daemons.php');
+require_once(__DIR__ . '/memoria_conversa.php');
 
 // A interface web usa cookie de sessao + token aleatorio da propria sessao.
 // Integracoes externas continuam autenticando por Bearer/X-API-Key em verify_api_auth().
@@ -74,6 +75,17 @@ $comando = trim($input['comando'] ?? ($input['prompt'] ?? ($input['msg'] ?? ($_P
 $origem = trim($input['origem'] ?? 'JARVIS');
 $skipPlanner = !empty($input['skip_planner']);
 $forcarPlanejamento = !empty($input['planejar']);
+try { $memoriaEscopo = casa_memory_space($input['memoria_escopo'] ?? 'real'); }
+catch (InvalidArgumentException $e) {
+    http_response_code(400);
+    echo json_encode(['status'=>'erro','mensagem'=>$e->getMessage()]);
+    exit;
+}
+if (array_key_exists('memoria_ativa', $input) && !is_bool($input['memoria_ativa'])) {
+    http_response_code(400);
+    echo json_encode(['status'=>'erro','mensagem'=>'memoria_ativa deve ser booleana.']);
+    exit;
+}
 
 // Historico da conversa atual.
 // "historico" e o contrato textual longo; "historico_mensagens" preserva papeis para APIs de chat.
@@ -1016,10 +1028,24 @@ if ($somenteDireto && $tagDireta === null) {
     exit;
 }
 
+$memoryToken = '';
+if (preg_match('/Bearer\s+(\S+)/i', $_SERVER['HTTP_AUTHORIZATION'] ?? '', $memoryTokenMatch)) $memoryToken = trim($memoryTokenMatch[1]);
+elseif (!empty($_SERVER['HTTP_X_API_KEY'])) $memoryToken = trim((string)$_SERVER['HTTP_X_API_KEY']);
+$memoryWebIdentity = $painelWeb && !empty($_SESSION['auth_user_id']) ? 'id:'.(int)$_SESSION['auth_user_id'] : null;
+$memoryOwner = casa_memory_request_owner($input, $memoryWebIdentity, (string)($GLOBALS['casa_auth_tipo'] ?? ''), $memoryToken, get_system_api_token());
+$memoryInput = [
+    'comando'=>$comando, 'origem'=>$origem, 'session_id'=>$input['session_id'] ?? ($painelWeb ? 'web:'.session_id() : ''),
+    'correlation_id'=>$input['correlation_id'] ?? $taskContext['correlation_id'], 'memoria_escopo'=>$memoriaEscopo,
+    'memoria_ativa'=>$input['memoria_ativa'] ?? true, 'historico_mensagens'=>$historicoConversa,
+];
+$memoryInternal = casa_memory_internal_request($memoryInput, $semAcoes, $somenteDireto || $tagDireta !== null);
+$memoryState = casa_memory_begin($pdo, $memoryInput, $memoryOwner, $memoryInternal, $configs);
+
 foreach (($tagDireta === null ? $modelosIA : []) as $modeloIA) {
     $promptSistema = (($modeloIA['nivel_capacidade'] ?? '') === 'PROFESSOR' || ($modeloIA['nivel_capacidade'] ?? '') === 'PROFISSIONAL')
         ? $systemCloud : $systemLocal;
     $promptSistema.=$contextoCasa['prompt'];
+    $promptSistema.=$memoryState['prompt'];
     if($ragContexto!=='') $promptSistema.=$ragContexto;
     $r = jarvis_chamar_modelo($modeloIA, $promptSistema, $comando, $historicoConversa);
 
@@ -1100,15 +1126,19 @@ if ($substituta !== null) {
 if ($erros) $respostaLimpa = trim($respostaLimpa . ' ' . implode(' ', $erros));
 
 if (!$semAcoes) try {
-    $stmt = $pdo->prepare("INSERT INTO llm_conversas (user_msg,bot_msg,contexto,usuario) VALUES (:u,:b,:c,:us)");
-    $stmt->execute([':u'=>$comando, ':b'=>$respostaLimpa, ':c'=>mb_substr((string)$provedor,0,80,'UTF-8'), ':us'=>$usuarioConversa]);
+    $stmt = $pdo->prepare("INSERT INTO llm_conversas (user_msg,bot_msg,contexto,usuario,memoria_escopo) VALUES (:u,:b,:c,:us,:ms)");
+    $stmt->execute([':u'=>$comando, ':b'=>$respostaLimpa, ':c'=>mb_substr((string)$provedor,0,80,'UTF-8'), ':us'=>$usuarioConversa, ':ms'=>$memoriaEscopo]);
 } catch (Throwable $e) {
-    // Banco ainda sem a migração 1.33.
+    // Compatibilidade com banco ainda sem a migracao de escopos.
     try {
-        $stmt = $pdo->prepare("INSERT INTO llm_conversas (user_msg,bot_msg,contexto) VALUES (:u,:b,:c)");
-        $stmt->execute([':u'=>$comando, ':b'=>$respostaLimpa, ':c'=>mb_substr((string)$provedor,0,80,'UTF-8')]);
+        if ($memoriaEscopo === 'real') {
+            $stmt = $pdo->prepare("INSERT INTO llm_conversas (user_msg,bot_msg,contexto,usuario) VALUES (:u,:b,:c,:us)");
+            $stmt->execute([':u'=>$comando, ':b'=>$respostaLimpa, ':c'=>mb_substr((string)$provedor,0,80,'UTF-8'), ':us'=>$usuarioConversa]);
+        }
     } catch (Throwable $e2) {}
 }
+
+casa_memory_finish($memoryState, $memoryInput, $respostaLimpa, !$iaFalhou && !$semAcoes && !$erros);
 
 te_complete($pdo,$taskIA,['resposta'=>$respostaLimpa,'modelo'=>$modelo_usado]);
 $taskFinal=te_add_subtask($pdo,$taskContext,'Consolidar resposta final','computer',[
@@ -1132,6 +1162,7 @@ echo json_encode(te_attach_context([
     'historico_chars'=>strlen($historicoTexto),'historico_mensagens'=>count($historicoConversa),
     'rag_fontes'=>$ragFontes,'rag_matches'=>count($ragFontes),
     'contexto_casa'=>['secoes'=>$contextoCasa['secoes'],'chars'=>$contextoCasa['chars']],
+    'memoria'=>casa_memory_public($memoryState),
     'provedor'=>$provedor,'target_ia'=>$target_ia,'tipo_tarefa'=>$tipo_tarefa,
     'modo_roteamento'=>$routing_mode,'acao'=>$acao,'audio_url'=>$audioUrl,
     'speaker'=>$jarvis_voice,'modelo_usado'=>$modelo_usado,'ia_diagnostico'=>$ia_diagnostico,
