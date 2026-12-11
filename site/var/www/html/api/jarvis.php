@@ -1035,11 +1035,10 @@ $memoryWebIdentity = $painelWeb && !empty($_SESSION['auth_user_id']) ? 'id:'.(in
 $memoryOwner = casa_memory_request_owner($input, $memoryWebIdentity, (string)($GLOBALS['casa_auth_tipo'] ?? ''), $memoryToken, get_system_api_token());
 $memoryInput = [
     'comando'=>$comando, 'origem'=>$origem, 'session_id'=>$input['session_id'] ?? ($painelWeb ? 'web:'.session_id() : ''),
-    'correlation_id'=>$taskContext['correlation_id'], 'memoria_escopo'=>$memoriaEscopo,
+    'correlation_id'=>$input['correlation_id'] ?? $taskContext['correlation_id'], 'memoria_escopo'=>$memoriaEscopo,
     'memoria_ativa'=>$input['memoria_ativa'] ?? true, 'historico_mensagens'=>$historicoConversa,
 ];
-$memoryInternal = $semAcoes || $somenteDireto || $tagDireta !== null || $existingTaskContext !== null ||
-    in_array(strtoupper($origem), ['PLANEJADOR','PLANEJADOR_EXECUTOR','DAEMON_TAREFAS','MORDOMO'], true);
+$memoryInternal = casa_memory_internal_request($memoryInput, $semAcoes, $somenteDireto || $tagDireta !== null);
 $memoryState = casa_memory_begin($pdo, $memoryInput, $memoryOwner, $memoryInternal, $configs);
 
 foreach (($tagDireta === null ? $modelosIA : []) as $modeloIA) {

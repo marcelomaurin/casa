@@ -1,6 +1,12 @@
 <?php
 require_once __DIR__ . '/memoria_associativa.php';
 
+function casa_memory_internal_request(array $input, bool $readOnly=false, bool $direct=false): bool {
+    // Uma conversa SIP pode carregar task_context sem ser uma tarefa de daemon.
+    return $readOnly || $direct || in_array(strtoupper((string)($input['origem'] ?? '')),
+        ['PLANEJADOR','PLANEJADOR_EXECUTOR','DAEMON_TAREFAS','MORDOMO'], true);
+}
+
 function casa_memory_request_owner(array $input, ?string $webUser, string $authType, string $token, string $systemToken): ?string {
     if ($webUser !== null && $webUser !== '') return casa_memory_web_owner($webUser);
     $identity = casa_memory_verify($input, $systemToken, $token);

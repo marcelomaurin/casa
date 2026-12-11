@@ -38,6 +38,8 @@ $memory = new CasaAssociativeMemory($pdo,$owner);
 $other = new CasaAssociativeMemory($pdo,$otherOwner);
 $simulation = new CasaAssociativeMemory($pdo,$owner,'simulacao');
 try {
+    memory_check(!casa_memory_internal_request(['origem'=>'SIP','task_context'=>['id_plano'=>1]]),'Conversa SIP com contexto de tarefa perdeu memoria');
+    memory_check(casa_memory_internal_request(['origem'=>'DAEMON_TAREFAS']),'Tarefa interna entrou na memoria pessoal');
     $first = $memory->remember('s1','r1','WEB','Orquidário Laranjeiras.','Citação original, sem resumo.');
     $bridge = $memory->remember('s2','r2','WEB','Laranjeiras: encontrei Pedro.','Outra conversa.');
     $rows = $memory->recall('Orquidário');
